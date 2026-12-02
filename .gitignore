@@ -1,0 +1,14 @@
+# Local secrets / runtime data
+/config.private.php
+/.runtime/
+
+# Production secrets should never be committed
+.env
+.env.*
+!.env.example
+
+# User uploads and local backups
+/public/uploads/**
+!/public/uploads/.htaccess
+/backup/
+/database/ecuti.sql

@@ -1,0 +1,9 @@
+# Fail closed if the repository/project root is accidentally exposed by Apache.
+# The intended document root is public/.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>
