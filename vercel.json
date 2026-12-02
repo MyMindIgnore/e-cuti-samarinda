@@ -1,8 +1,7 @@
 {
-  "routes": [
-    {
-      "source": "/(.*)",
-      "dest": "public/index.php"
+  "functions": {
+    "api/*.php": {
+      "runtime": "vercel-php@7.4.0"
     }
-  ]
+  }
 }
