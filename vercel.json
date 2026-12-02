@@ -1,7 +1,7 @@
 {
   "functions": {
     "api/index.php": {
-      "runtime": "now-php@1.0.4"
+      "runtime": "now-php@8.0"
     }
   },
   "routes": [
