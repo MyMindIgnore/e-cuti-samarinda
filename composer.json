@@ -1,6 +1,7 @@
 {
     "require": {
         "phpoffice/phpspreadsheet": "^1.29",
-        "fpdf/fpdf": "^1.8"
+        "fpdf/fpdf": "^1.8",
+        "felipesalvatore/vercel-php": "^8.0"
     }
 }
