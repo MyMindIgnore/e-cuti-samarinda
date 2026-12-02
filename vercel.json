@@ -3,5 +3,11 @@
     "api/*.php": {
       "runtime": "vercel-php@7.4.0"
     }
-  }
+  },
+  "routes": [
+    {
+      "source": "/(.*)",
+      "dest": "api/index.php"
+    }
+  ]
 }
