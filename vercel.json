@@ -1,9 +1,4 @@
 {
-  "functions": {
-    "public/index.php": {
-      "runtime": "vercel-php@7.4.0"
-    }
-  },
   "routes": [
     {
       "source": "/(.*)",
