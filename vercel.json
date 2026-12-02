@@ -1,7 +1,8 @@
 {
-  "functions": {
-    "api/index.php": {
-      "runtime": "now-php@1.0.0"
+  "routes": [
+    {
+      "source": "/(.*)",
+      "dest": "api/index.php"
     }
-  }
+  ]
 }
