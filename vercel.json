@@ -1,7 +1,7 @@
 {
   "functions": {
     "api/index.php": {
-      "runtime": "vercel-php"
+      "runtime": "now-php@1.0.4"
     }
   },
   "routes": [
