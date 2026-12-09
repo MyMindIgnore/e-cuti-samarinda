@@ -2,7 +2,7 @@
   "routes": [
     {
       "source": "/(.*)",
-      "dest": "api/index.php"
+      "dest": "public/index.php"
     }
   ]
 }
