@@ -1,35 +1,92 @@
 <?php
-/** Manajemen sesi & proteksi halaman (pengganti NextAuth + middleware). */
+/** Manajemen sesi & proteksi halaman (PostgreSQL Session Storage). */
 
 declare(strict_types=1);
 
 namespace App;
 
+use PDO;
+use SessionHandlerInterface;
+
+class PgSessionHandler implements SessionHandlerInterface
+{
+    private PDO $pdo;
+
+    public function __construct(PDO $pdo)
+    {
+        $this->pdo = $pdo;
+    }
+
+    public function open(string $path, string $name): bool
+    {
+        $this->pdo->exec('
+            CREATE TABLE IF NOT EXISTS php_sessions (
+                id VARCHAR(128) PRIMARY KEY,
+                data TEXT NOT NULL,
+                last_access INTEGER NOT NULL
+            )
+        ');
+        return true;
+    }
+
+    public function close(): bool
+    {
+        return true;
+    }
+
+    public function read(string $id): string|false
+    {
+        $stmt = $this->pdo->prepare('SELECT data FROM php_sessions WHERE id = :id');
+        $stmt->execute([':id' => $id]);
+        $data = $stmt->fetchColumn();
+        return is_string($data) ? $data : '';
+    }
+
+    public function write(string $id, string $data): bool
+    {
+        $stmt = $this->pdo->prepare('
+            INSERT INTO php_sessions (id, data, last_access)
+            VALUES (:id, :data, :time)
+            ON CONFLICT (id) DO UPDATE
+            SET data = EXCLUDED.data, last_access = EXCLUDED.last_access
+        ');
+        return $stmt->execute([
+            ':id'   => $id,
+            ':data' => $data,
+            ':time' => time(),
+        ]);
+    }
+
+    public function destroy(string $id): bool
+    {
+        $stmt = $this->pdo->prepare('DELETE FROM php_sessions WHERE id = :id');
+        return $stmt->execute([':id' => $id]);
+    }
+
+    public function gc(int $max_lifetime): int|false
+    {
+        $stmt = $this->pdo->prepare('DELETE FROM php_sessions WHERE last_access < :old');
+        $stmt->execute([':old' => time() - $max_lifetime]);
+        return $stmt->rowCount();
+    }
+}
+
 function startSession(): void
 {
     if (session_status() === PHP_SESSION_NONE) {
-        // Pada beberapa instalasi XAMPP, C:\\xampp\\tmp tidak dapat ditulis oleh PHP.
-        // Gunakan folder runtime aplikasi sebagai fallback agar session API tetap konsisten.
-        $savePath = trim((string)ini_get('session.save_path'));
-        $savePathParts = array_values(array_filter(array_map('trim', explode(';', $savePath))));
-        $currentPath = $savePathParts ? (string)end($savePathParts) : '';
-        $usable = $currentPath !== '' && is_dir($currentPath) && is_writable($currentPath);
-        if (!$usable) {
-            $fallback = dirname(__DIR__) . DIRECTORY_SEPARATOR . '.runtime' . DIRECTORY_SEPARATOR . 'sessions';
-            if (!is_dir($fallback)) @mkdir($fallback, 0700, true);
-            if (is_dir($fallback) && is_writable($fallback)) {
-                @chmod($fallback, 0700);
-                session_save_path($fallback);
-            }
-        }
+        session_set_save_handler(new PgSessionHandler(pdo()), true);
+
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+            || (defined('APP_ENV') && APP_ENV === 'production');
 
         ini_set('session.gc_maxlifetime', (string)SESSION_LIFETIME);
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
         session_set_cookie_params([
             'lifetime' => SESSION_LIFETIME,
-            'path' => '/',
-            'secure' => APP_ENV === 'production',
+            'path'     => '/',
+            'secure'   => $isHttps,
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
@@ -55,7 +112,9 @@ function requireCsrfToken(): void
     $provided = (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? post('_csrf', ''));
     $expected = csrfToken();
     if ($provided !== '' && hash_equals($expected, $provided)) return;
-    if (str_starts_with((string)($_SERVER['SCRIPT_NAME'] ?? ''), '/api/')) jsonError('Permintaan ditolak: token keamanan tidak valid. Muat ulang halaman lalu coba lagi.', 403);
+    if (str_starts_with((string)($_SERVER['SCRIPT_NAME'] ?? ''), '/api/')) {
+        jsonError('Permintaan ditolak: token keamanan tidak valid. Muat ulang halaman lalu coba lagi.', 403);
+    }
     http_response_code(403);
     exit('Permintaan ditolak: token keamanan tidak valid. Muat ulang halaman lalu coba lagi.');
 }
@@ -68,7 +127,7 @@ function loginAttemptKey(string $username): string
 
 function loginAttemptsLimited(string $username): bool
 {
-    $st = pdo()->prepare('SELECT COUNT(*) FROM login_attempts WHERE keyHash=? AND attemptedAt >= DATE_SUB(NOW(), INTERVAL 15 MINUTE)');
+    $st = pdo()->prepare("SELECT COUNT(*) FROM login_attempts WHERE keyHash = ? AND attemptedAt >= NOW() - INTERVAL '15 minutes'");
     $st->execute([loginAttemptKey($username)]);
     return (int)$st->fetchColumn() >= 10;
 }
@@ -76,13 +135,15 @@ function loginAttemptsLimited(string $username): bool
 function recordFailedLogin(string $username): void
 {
     $pdo = pdo();
-    $pdo->prepare('INSERT INTO login_attempts (keyHash,attemptedAt) VALUES (?,NOW())')->execute([loginAttemptKey($username)]);
-    if (random_int(1, 100) === 1) $pdo->exec('DELETE FROM login_attempts WHERE attemptedAt < DATE_SUB(NOW(), INTERVAL 2 DAY)');
+    $pdo->prepare('INSERT INTO login_attempts (keyHash, attemptedAt) VALUES (?, NOW())')->execute([loginAttemptKey($username)]);
+    if (random_int(1, 100) === 1) {
+        $pdo->exec("DELETE FROM login_attempts WHERE attemptedAt < NOW() - INTERVAL '2 days'");
+    }
 }
 
 function clearFailedLogins(string $username): void
 {
-    $st = pdo()->prepare('DELETE FROM login_attempts WHERE keyHash=?');
+    $st = pdo()->prepare('DELETE FROM login_attempts WHERE keyHash = ?');
     $st->execute([loginAttemptKey($username)]);
 }
 
@@ -130,7 +191,7 @@ function adalahSekretaris(array $user): bool
     $pid = (int)$user['pimpinanId'];
     if (!array_key_exists($pid, $cache)) {
         try {
-            $st = pdo()->prepare('SELECT jabatan FROM pimpinan WHERE id=?');
+            $st = pdo()->prepare('SELECT jabatan FROM pimpinan WHERE id = ?');
             $st->execute([$pid]);
             $jab = strtolower(trim((string)($st->fetchColumn() ?: '')));
             $cache[$pid] = str_contains($jab, 'sekretaris');
@@ -163,11 +224,9 @@ function requireLogin(?string $role = null): array
         $cb = $_SERVER['REQUEST_URI'] ?? '/';
         redirect('/login.php?callbackUrl=' . urlencode($cb));
     }
-    if ($role && !in_array($user['role'], ['ADMIN','PEGAWAI','PIMPINAN','PEJABAT'])) {
+    if ($role && !in_array($user['role'], ['ADMIN', 'PEGAWAI', 'PIMPINAN', 'PEJABAT'])) {
         redirect(dashboardUrl($user));
     }
-    // PEJABAT memakai alur dan halaman pegawai, tetapi tetap role database yang terpisah.
-    // Sekretaris (PIMPINAN) juga boleh memakai alur pegawai untuk mengajukan cuti.
     if (($user['role'] ?? '') === 'ADMIN') return $user;
     if ($role === 'PEGAWAI' && bolehAlurPegawai($user)) return $user;
     if ($role && $user['role'] !== $role) {
