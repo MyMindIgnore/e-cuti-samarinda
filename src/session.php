@@ -74,11 +74,16 @@ class PgSessionHandler implements SessionHandlerInterface
 function startSession(): void
 {
     if (session_status() === PHP_SESSION_NONE) {
-        session_set_save_handler(new PgSessionHandler(pdo()), true);
+        $isLocal = defined(__NAMESPACE__ . '\\APP_ENV') && APP_ENV === 'local';
+
+        // Gunakan session file bawaan PHP saat di lokal agar tidak lambat bolak-balik ke Neon DB
+        if (!$isLocal) {
+            session_set_save_handler(new PgSessionHandler(pdo()), true);
+        }
 
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
             || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
-            || (defined('APP_ENV') && APP_ENV === 'production');
+            || (defined(__NAMESPACE__ . '\\APP_ENV') && APP_ENV === 'production');
 
         ini_set('session.gc_maxlifetime', (string)SESSION_LIFETIME);
         ini_set('session.use_strict_mode', '1');
@@ -203,8 +208,8 @@ function adalahSekretaris(array $user): bool
 }
 
 /**
- * Apakah user boleh memakai alur pegawai (ajukan/riwayat/jatah/kalender/profil + API-nya).
- * PEGAWAI/PEJABAT boleh; Sekretaris juga boleh (sambil tetap menjadi pimpinan).
+- Apakah user boleh memakai alur pegawai (ajukan/riwayat/jatah/kalender/profil + API-nya).
+- PEGAWAI/PEJABAT boleh; Sekretaris juga boleh (sambil tetap menjadi pimpinan).
  */
 function bolehAlurPegawai(array $user): bool
 {
@@ -213,9 +218,9 @@ function bolehAlurPegawai(array $user): bool
 }
 
 /**
- * Wajib login. Belum login -> /login.php?callbackUrl=...
- * $role: 'ADMIN' | 'PEGAWAI' | 'PIMPINAN' | 'PEJABAT' | null (bebas).
- * Role salah -> dilempar ke dashboard yang benar.
+- Wajib login. Belum login -> /login.php?callbackUrl=...
+- $role: 'ADMIN' | 'PEGAWAI' | 'PIMPINAN' | 'PEJABAT' | null (bebas).
+- Role salah -> dilempar ke dashboard yang benar.
  */
 function requireLogin(?string $role = null): array
 {

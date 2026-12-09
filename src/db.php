@@ -15,7 +15,6 @@ function pdo(): PDO
         return $pdo;
     }
 
-    // Gunakan DATABASE_URL jika tersedia, atau rakit DSN dari DB_HOST/DB_PORT/DB_NAME
     $dbUrl = getenv('DATABASE_URL') ?: ($_ENV['DATABASE_URL'] ?? '');
     if ($dbUrl !== '') {
         $parts = parse_url($dbUrl);
@@ -24,19 +23,28 @@ function pdo(): PDO
         $dbname = ltrim($parts['path'] ?? ('/' . DB_NAME), '/');
         $user = $parts['user'] ?? DB_USER;
         $pass = $parts['pass'] ?? DB_PASS;
-        $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s;sslmode=require', $host, $port, $dbname);
     } else {
+        $host = DB_HOST;
         $port = (int)DB_PORT === 3306 ? 5432 : (int)DB_PORT;
+        $dbname = DB_NAME;
         $user = DB_USER;
         $pass = DB_PASS;
-        $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s;sslmode=require', DB_HOST, $port, DB_NAME);
     }
+
+    // Tambahkan Endpoint ID otomatis untuk libpq versi lama (XAMPP Windows)
+    $options = '';
+    if (str_contains($host, 'neon.tech') && preg_match('/^(ep-[^.]+?)(?:-pooler)?\./', $host, $m)) {
+        $options = ';options=\'endpoint=' . $m[1] . '\'';
+    }
+
+    $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s;sslmode=require%s', $host, $port, $dbname, $options);
 
     try {
         $pdo = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
+            PDO::ATTR_PERSISTENT         => true,
         ]);
     } catch (PDOException $e) {
         http_response_code(500);
